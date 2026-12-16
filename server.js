@@ -109,13 +109,25 @@ async function ymLogin() {
   if (i < 0) { ymSession = RAW_TOKEN; return; } // already a session token
   ymLoginBusy = true;
   try {
-    const u = RAW_TOKEN.slice(0, i), pw = RAW_TOKEN.slice(i + 1);
+    const u = RAW_TOKEN.slice(0, i).trim(), pw = RAW_TOKEN.slice(i + 1);
+    if (!/^\d{7,15}$/.test(u) || !pw || /[\r\n]/.test(RAW_TOKEN)) {
+      console.error('yemot login configuration invalid: check username digits and hidden whitespace in YEMOT_TOKEN');
+      ymLockedUntil = Number.MAX_SAFE_INTEGER;
+      return;
+    }
     const r = await fetch(YM + 'Login?username=' + encodeURIComponent(u) + '&password=' + encodeURIComponent(pw), { signal: AbortSignal.timeout(10000) });
     const t = await r.text();
     if (/account locked/i.test(t)) { ymSetLocked('login'); problemLog('התחברות לימות', new Error('yemot login: account locked')); return; }
     let j = {}; try { j = JSON.parse(t); } catch (e) {}
     if (j.token) { ymSession = String(j.token); ymLockStrikes = 0; console.log('yemot login ok'); }
-    else { console.error('yemot login failed:', t.slice(0, 200)); problemLog('התחברות לימות', new Error('yemot upload failed token login ' + t.slice(0, 100))); }
+    else {
+      console.error('yemot login failed: status=' + String(j.responseStatus || r.status) + ', reason=' + String(j.message || 'unknown').slice(0, 80));
+      // Authentication errors are configuration problems; do not retry every 20 minutes.
+      if (j.responseStatus === 'FORBIDDEN' && /user name or password do not match/i.test(String(j.message || ''))) {
+        ymLockedUntil = Number.MAX_SAFE_INTEGER;
+        console.error('yemot login paused until service restart after credentials are corrected');
+      }
+    }
   } catch (e) { console.error('yemot login error:', e.message); problemLog('התחברות לימות', e); }
   finally { ymLoginBusy = false; }
 }
@@ -785,6 +797,7 @@ function driveStatus() {
 const PERSONAL_ON = String(process.env.PERSONAL || '').trim().toLowerCase() !== 'off';
 const PERSONAL_PIN = String(process.env.PERSONAL_PIN || '').replace(/\D/g, '');
 const phoneKey = p => String(p || '').replace(/\D/g, '').slice(-9);
+// Never log caller numbers or PIN values; use only non-sensitive flags for diagnostics.
 const PERSONAL_PHONES = String(process.env.PERSONAL_PHONES || '').split(/[\s,;]+/).map(phoneKey).filter(x => x.length >= 7);
 const HAS_GOOGLE = !!(G_ID && G_SECRET && G_REFRESH);
 const HAS_PERSONAL = PERSONAL_ON && HAS_GOOGLE && PERSONAL_PIN.length >= 4 && PERSONAL_PHONES.length > 0;
@@ -2733,7 +2746,7 @@ async function loadPersonalMemory(s) {
   }
   return s.personalFacts || [];
 }
-const MEMORY_COMMAND = /^(?:תזכור(?: ש)?|תזכר(?: ש)?|זכור(?: ש)?|תשמור בזיכרון(?: ש)?)[ :,-]+(.+)$/u;
+const MEMORY_COMMAND = /^(?:תזכור|תזכר|זכור|תשמור בזיכרון)\s+(?:ש(?=\S))?(.+)$/u;
 const MEMORY_CLEAR = /^(?:תשכח את כל מה שאתה זוכר עליי|מחק את כל הזיכרונות שלי|תמחק את כל הזיכרונות שלי)[.!? ]*$/u;
 async function processMemoryCommand(s, question) {
   const q = String(question || '').trim();
@@ -2751,7 +2764,11 @@ async function processMemoryCommand(s, question) {
   if (m) {
     const r = await personalMemory.remember(s.ph, m[1]);
     if (!r.ok) return 'לא הצלחתי לשמור את הפרט הזה בזיכרון.';
-    s.personalFacts = await personalMemory.list(s.ph); s.personalMemoryLoaded = true;
+    // Read-after-write: never claim persistence if the remote Yemot store did not retain the fact.
+    const confirmed = await personalMemory.list(s.ph);
+    if (!confirmed.includes(m[1].trim().replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ')))
+      return 'הזיכרון לא נשמר באחסון. נסה שוב מאוחר יותר.';
+    s.personalFacts = confirmed; s.personalMemoryLoaded = true;
     return 'שמרתי את הפרט בזיכרון לשיחות הבאות.';
   }
   if (/^(?:מה אתה זוכר עליי|מה אתה זוכר עלי)[.!? ]*$/u.test(q)) {
@@ -3569,6 +3586,7 @@ app.all(['/yemot', '/yemot/:e'], async (req, res) => {
     if (!s.mode) {
       const hasGreet = (await Promise.all([greetFile(s.d, Date.now() + 4000), Promise.race([ensureBeep(s.d), sleep(5000).then(() => false)])]))[0];
       const g = hasGreet ? 'f-' + s.d + '/greet' : 't-' + s.g;
+      console.log('[memory-auth] initial PIN gate:', JSON.stringify({ enabled: HAS_MEMORY_AUTH, hasPersonal: HAS_PERSONAL, pinConfigured: PERSONAL_PIN.length >= 4, allowedPhonesConfigured: PERSONAL_PHONES.length > 0, callerPresent: !!s.ph, callerAllowed: !!s.ph && PERSONAL_PHONES.includes(phoneKey(s.ph)), locked: !!s.ph && pinLocked(phoneKey(s.ph)) }));
       if (needPin(s)) return res.send(pinAsk(s, g + '.t-' + PIN_ASK));
       return res.send(tapAny(s, g, MENU_OPEN));
     }
