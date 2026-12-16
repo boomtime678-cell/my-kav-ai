@@ -109,7 +109,12 @@ async function ymLogin() {
   if (i < 0) { ymSession = RAW_TOKEN; return; } // already a session token
   ymLoginBusy = true;
   try {
-    const u = RAW_TOKEN.slice(0, i), pw = RAW_TOKEN.slice(i + 1);
+    const u = RAW_TOKEN.slice(0, i).trim(), pw = RAW_TOKEN.slice(i + 1);
+    if (!/^\d{7,15}$/.test(u) || !pw || /[\r\n]/.test(RAW_TOKEN)) {
+      console.error('yemot login configuration invalid: check username digits and hidden whitespace in YEMOT_TOKEN');
+      ymLockedUntil = Number.MAX_SAFE_INTEGER;
+      return;
+    }
     const r = await fetch(YM + 'Login?username=' + encodeURIComponent(u) + '&password=' + encodeURIComponent(pw), { signal: AbortSignal.timeout(10000) });
     const t = await r.text();
     if (/account locked/i.test(t)) { ymSetLocked('login'); problemLog('התחברות לימות', new Error('yemot login: account locked')); return; }
@@ -792,6 +797,7 @@ function driveStatus() {
 const PERSONAL_ON = String(process.env.PERSONAL || '').trim().toLowerCase() !== 'off';
 const PERSONAL_PIN = String(process.env.PERSONAL_PIN || '').replace(/\D/g, '');
 const phoneKey = p => String(p || '').replace(/\D/g, '').slice(-9);
+// Never log caller numbers or PIN values; use only non-sensitive flags for diagnostics.
 const PERSONAL_PHONES = String(process.env.PERSONAL_PHONES || '').split(/[\s,;]+/).map(phoneKey).filter(x => x.length >= 7);
 const HAS_GOOGLE = !!(G_ID && G_SECRET && G_REFRESH);
 const HAS_PERSONAL = PERSONAL_ON && HAS_GOOGLE && PERSONAL_PIN.length >= 4 && PERSONAL_PHONES.length > 0;
