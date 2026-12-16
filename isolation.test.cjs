@@ -1,0 +1,22 @@
+'use strict';
+const test = require('node:test');
+const {strict:assert} = require('node:assert');
+const {config,guard,canonicalPhone} = require('./isolation.cjs');
+const env={KAV_ACTIVE:'1',KAV_SYSTEM_NUMBER:'0770000000',KAV_OWNER_PHONE:'0500000000',KAV_WEBHOOK_SECRET:'x'.repeat(40),YEMOT_TOKEN:'0770000000:test-only',GEMINI_API_KEYS:'fake',GEMINI_TTS_KEYS:'fake',EXT_PATH:'5',HISTORY_EXT:'9'};
+const c=config(env);
+const q={kav_secret:c.secret,ApiDID:c.number,ApiPhone:c.owner,ApiExtension:'/5',ApiCallId:'fake-test-call-id'};
+function hit(path,query,method='POST'){let status=200; const res={status(v){status=v;return this},type(){return this},send(){return status}};return guard(c)({path,query,body:{},method},res,()=> 'allow')}
+test('normalizes Israeli numbers',()=>assert.equal(canonicalPhone('+972500000000'),c.owner));
+test('activation off is rejected',()=>assert.throws(()=>config({...env,KAV_ACTIVE:'0'})));
+test('extension 1, overrides and history mismatch are rejected',()=>{for(const patch of [{EXT_PATH:'1'},{EXTENSIONS:'[]'},{HISTORY_EXT:'1'}])assert.throws(()=>config({...env,...patch}))});
+test('different phone system credential rejected',()=>assert.throws(()=>config({...env,YEMOT_TOKEN:'0771111111:test-only'})));
+test('Google tokens rejected without explicit enable',()=>assert.throws(()=>config({...env,GOOGLE_REFRESH_TOKEN:'fake'})));
+test('root only is public',()=>assert.equal(hit('/',{},'GET'),'allow'));
+test('valid authenticated voice callback passes',()=>assert.equal(hit('/yemot',q),'allow'));
+test('valid history callback passes',()=>assert.equal(hit('/history',{...q,ApiExtension:'/9'}),'allow'));
+test('wrong extension refused',()=>assert.equal(hit('/yemot',{...q,ApiExtension:'/1'}),403));
+test('wrong secret refused',()=>assert.equal(hit('/yemot',{...q,kav_secret:'bad'}),403));
+test('wrong caller refused',()=>assert.equal(hit('/yemot',{...q,ApiPhone:'0501111111'}),403));
+test('wrong system refused',()=>assert.equal(hit('/yemot',{...q,ApiDID:'0771111111'}),403));
+test('missing call id refused',()=>assert.equal(hit('/yemot',{...q,ApiCallId:''}),403));
+test('diagnostic and arbitrary upload URLs are not accessible',()=>{for(const p of ['/record','/selftest','/errors','/songs','/yemot/1'])assert.equal(hit(p,q),404)});
