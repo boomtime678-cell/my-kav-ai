@@ -3034,6 +3034,7 @@ async function doTurn(s, q, id, T0, typed) {
   try {
     let userPart;
     let tq = typed;
+    let recordedAudio = null;
     if (typed) {
       let m;
       if ((m = SHORT_RE.exec(tq))) { s.len = 'short'; tq = tq.slice(m[0].length).trim() || 'אשר לי בקצרה שמעכשיו התשובות יהיו קצרות'; }
@@ -3041,6 +3042,7 @@ async function doTurn(s, q, id, T0, typed) {
       userPart = { text: 'השאלה הוקלדה במקשי הטלפון ולכן ייתכנו בה שגיאות כתיב ובלי סימני פיסוק. אם בתחילתה יש בקשה לקצר או להאריך את התשובות, זו הנחיה לגבי אורך התשובה שלך ולא חלק מהשאלה. הבן את הכוונה וענה: ' + tq };
     } else {
       const audio = await download(qn, deadline, s.d);
+      recordedAudio = audio;
       del(qn, s.d);
       if (AUTO_NEXT) {
         const lvl = recLevel(audio);
@@ -3071,7 +3073,19 @@ async function doTurn(s, q, id, T0, typed) {
     if (ctl.ctl.pace === 'slow' || ctl.ctl.pace === 'fast') s.pace = ctl.ctl.pace;
     else if (ctl.ctl.pace === 'normal') s.pace = '';
     savePrefs(s);
-    const qtext = tq || ctl.q;
+    let qtext = tq || ctl.q;
+    // A spoken memory command must never be treated as a general question merely
+    // because the answer model omitted its optional [[Q:...]] transcript tag.
+    // Obtain an independent transcript before routing personal memory commands.
+    if (!qtext && recordedAudio && s.auth && PERSONAL_PHONES.includes(phoneKey(s.ph))) {
+      try {
+        const tr = await textGen({
+          systemInstruction: { parts: [{ text: 'תמלל את הדיבור בעברית במדויק. החזר רק את המילים שנאמרו, ללא הסבר וללא תגיות.' }] },
+          contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: recordedAudio.toString('base64') } }] }]
+        }, deadline);
+        qtext = (((((tr.candidates || [])[0] || {}).content || {}).parts || []).map(p => p.text || '').join('').trim().slice(0, 500);
+      } catch (e) { console.error('memory transcript unavailable:', String(e.message).slice(0, 100)); }
+    }
     // Explicit memory commands are applied only after the question is transcribed.
     // Do not infer personal facts from ordinary conversation.
     try { const memoryReply = await processMemoryCommand(s, qtext); if (memoryReply) text = memoryReply; }
