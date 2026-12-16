@@ -2733,7 +2733,7 @@ async function loadPersonalMemory(s) {
   }
   return s.personalFacts || [];
 }
-const MEMORY_COMMAND = /^(?:תזכור(?: ש)?|תזכר(?: ש)?|זכור(?: ש)?|תשמור בזיכרון(?: ש)?)[ :,-]+(.+)$/u;
+const MEMORY_COMMAND = /^(?:תזכור|תזכר|זכור|תשמור בזיכרון)\s+(?:ש(?=\S))?(.+)$/u;
 const MEMORY_CLEAR = /^(?:תשכח את כל מה שאתה זוכר עליי|מחק את כל הזיכרונות שלי|תמחק את כל הזיכרונות שלי)[.!? ]*$/u;
 async function processMemoryCommand(s, question) {
   const q = String(question || '').trim();
@@ -3569,6 +3569,7 @@ app.all(['/yemot', '/yemot/:e'], async (req, res) => {
     if (!s.mode) {
       const hasGreet = (await Promise.all([greetFile(s.d, Date.now() + 4000), Promise.race([ensureBeep(s.d), sleep(5000).then(() => false)])]))[0];
       const g = hasGreet ? 'f-' + s.d + '/greet' : 't-' + s.g;
+      console.log('[memory-auth] initial PIN gate:', JSON.stringify({ enabled: HAS_MEMORY_AUTH, hasPersonal: HAS_PERSONAL, pinConfigured: PERSONAL_PIN.length >= 4, allowedPhonesConfigured: PERSONAL_PHONES.length > 0, callerPresent: !!s.ph, callerAllowed: !!s.ph && PERSONAL_PHONES.includes(phoneKey(s.ph)), locked: !!s.ph && pinLocked(phoneKey(s.ph)) }));
       if (needPin(s)) return res.send(pinAsk(s, g + '.t-' + PIN_ASK));
       return res.send(tapAny(s, g, MENU_OPEN));
     }
