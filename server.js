@@ -788,6 +788,8 @@ const phoneKey = p => String(p || '').replace(/\D/g, '').slice(-9);
 const PERSONAL_PHONES = String(process.env.PERSONAL_PHONES || '').split(/[\s,;]+/).map(phoneKey).filter(x => x.length >= 7);
 const HAS_GOOGLE = !!(G_ID && G_SECRET && G_REFRESH);
 const HAS_PERSONAL = PERSONAL_ON && HAS_GOOGLE && PERSONAL_PIN.length >= 4 && PERSONAL_PHONES.length > 0;
+// Memory PIN is independent of Google OAuth; Google tools remain gated by HAS_PERSONAL.
+const HAS_MEMORY_AUTH = PERSONAL_PIN.length >= 4 && PERSONAL_PHONES.length > 0;
 const GMAIL_API = process.env.GMAIL_API_URL || 'https://gmail.googleapis.com/gmail/v1/users/me/';
 const READ_MAX = 6000;
 const INLINE_MAX = 12 * 1048576;
@@ -807,7 +809,7 @@ const PERSONAL_HINT = ' המשתמש הקיש קוד אישי נכון ויש ל
 // ---- the PIN ----
 const pinFails = {};
 const pinLocked = k => (pinFails[k] = (pinFails[k] || []).filter(t => Date.now() - t < 1800000)).length >= 5;
-const needPin = s => HAS_PERSONAL && !s.auth && !s.pinSkip && !!s.ph && PERSONAL_PHONES.includes(phoneKey(s.ph)) && !pinLocked(phoneKey(s.ph));
+const needPin = s => (HAS_PERSONAL || HAS_MEMORY_AUTH) && !s.auth && !s.pinSkip && !!s.ph && PERSONAL_PHONES.includes(phoneKey(s.ph)) && !pinLocked(phoneKey(s.ph));
 const PIN_ASK = sp('הקש את הקוד האישי וסולמית. לדילוג הקש סולמית');
 const pinAsk = (s, pre) => {
   s.n++;
@@ -2723,7 +2725,7 @@ const personalMemory = createMemoryStore({
   write: (key, value) => uploadText(key, value, Date.now() + 20000, prefsDir())
 });
 async function loadPersonalMemory(s) {
-  if (!s.ph || !s.auth) return [];
+  if (!s.ph || !s.auth || !PERSONAL_PHONES.includes(phoneKey(s.ph))) return [];
   if (!s.personalMemoryLoaded) {
     try { s.personalFacts = await personalMemory.list(s.ph); }
     catch (e) { console.error('personal memory read failed:', String(e.message).slice(0, 100)); s.personalFacts = []; }
@@ -2736,7 +2738,7 @@ const MEMORY_CLEAR = /^(?:תשכח את כל מה שאתה זוכר עליי|מ�
 async function processMemoryCommand(s, question) {
   const q = String(question || '').trim();
   if (!q) return '';
-  if (!s.ph || !s.auth) {
+  if (!s.ph || !s.auth || !PERSONAL_PHONES.includes(phoneKey(s.ph))) {
     if (MEMORY_CLEAR.test(q) || MEMORY_COMMAND.test(q) || /^(?:מה אתה זוכר עליי|מה אתה זוכר עלי)[.!? ]*$/u.test(q))
       return 'כדי להשתמש בזיכרון האישי צריך להזדהות בקוד האישי בתחילת השיחה.';
     return '';
