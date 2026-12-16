@@ -2723,7 +2723,7 @@ const personalMemory = createMemoryStore({
   write: (key, value) => uploadText(key, value, Date.now() + 20000, prefsDir())
 });
 async function loadPersonalMemory(s) {
-  if (!s.ph) return [];
+  if (!s.ph || !s.auth) return [];
   if (!s.personalMemoryLoaded) {
     try { s.personalFacts = await personalMemory.list(s.ph); }
     catch (e) { console.error('personal memory read failed:', String(e.message).slice(0, 100)); s.personalFacts = []; }
@@ -2735,7 +2735,12 @@ const MEMORY_COMMAND = /^(?:תזכור(?: ש)?|תזכר(?: ש)?|זכור(?: ש)?
 const MEMORY_CLEAR = /^(?:תשכח את כל מה שאתה זוכר עליי|מחק את כל הזיכרונות שלי|תמחק את כל הזיכרונות שלי)[.!? ]*$/u;
 async function processMemoryCommand(s, question) {
   const q = String(question || '').trim();
-  if (!s.ph || !q) return '';
+  if (!q) return '';
+  if (!s.ph || !s.auth) {
+    if (MEMORY_CLEAR.test(q) || MEMORY_COMMAND.test(q) || /^(?:מה אתה זוכר עליי|מה אתה זוכר עלי)[.!? ]*$/u.test(q))
+      return 'כדי להשתמש בזיכרון האישי צריך להזדהות בקוד האישי בתחילת השיחה.';
+    return '';
+  }
   if (MEMORY_CLEAR.test(q)) {
     await personalMemory.forgetAll(s.ph); s.personalFacts = []; s.personalMemoryLoaded = true;
     return 'מחקתי את כל הזיכרונות האישיים ששמרתי עבורך.';
