@@ -115,7 +115,14 @@ async function ymLogin() {
     if (/account locked/i.test(t)) { ymSetLocked('login'); problemLog('התחברות לימות', new Error('yemot login: account locked')); return; }
     let j = {}; try { j = JSON.parse(t); } catch (e) {}
     if (j.token) { ymSession = String(j.token); ymLockStrikes = 0; console.log('yemot login ok'); }
-    else { console.error('yemot login failed:', t.slice(0, 200)); problemLog('התחברות לימות', new Error('yemot upload failed token login ' + t.slice(0, 100))); }
+    else {
+      console.error('yemot login failed: status=' + String(j.responseStatus || r.status) + ', reason=' + String(j.message || 'unknown').slice(0, 80));
+      // Authentication errors are configuration problems; do not retry every 20 minutes.
+      if (j.responseStatus === 'FORBIDDEN' && /user name or password do not match/i.test(String(j.message || ''))) {
+        ymLockedUntil = Number.MAX_SAFE_INTEGER;
+        console.error('yemot login paused until service restart after credentials are corrected');
+      }
+    }
   } catch (e) { console.error('yemot login error:', e.message); problemLog('התחברות לימות', e); }
   finally { ymLoginBusy = false; }
 }
@@ -2751,7 +2758,11 @@ async function processMemoryCommand(s, question) {
   if (m) {
     const r = await personalMemory.remember(s.ph, m[1]);
     if (!r.ok) return 'לא הצלחתי לשמור את הפרט הזה בזיכרון.';
-    s.personalFacts = await personalMemory.list(s.ph); s.personalMemoryLoaded = true;
+    // Read-after-write: never claim persistence if the remote Yemot store did not retain the fact.
+    const confirmed = await personalMemory.list(s.ph);
+    if (!confirmed.includes(m[1].trim().replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ')))
+      return 'הזיכרון לא נשמר באחסון. נסה שוב מאוחר יותר.';
+    s.personalFacts = confirmed; s.personalMemoryLoaded = true;
     return 'שמרתי את הפרט בזיכרון לשיחות הבאות.';
   }
   if (/^(?:מה אתה זוכר עליי|מה אתה זוכר עלי)[.!? ]*$/u.test(q)) {
