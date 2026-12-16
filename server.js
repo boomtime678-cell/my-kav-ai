@@ -26,7 +26,10 @@ const { AsyncLocalStorage } = require('async_hooks');
 // ffmpeg comes from the ffmpeg-static package (no system install needed); without it only mp3/wav files can be played
 const FFMPEG = process.env.FFMPEG_PATH || (() => { try { return require('ffmpeg-static'); } catch (e) { return null; } })();
 const app = express();
-app.use(express.urlencoded({ extended: true }));
+const isolation = require('./isolation.cjs');
+const isolationConfig = isolation.config();
+app.use(express.urlencoded({ extended: false, limit: '64kb' }));
+app.use(isolation.guard(isolationConfig));
 
 // two separate key pools: GEMINI_API_KEYS for transcription (audio understanding), GEMINI_TTS_KEYS for read-aloud
 const keyList = v => String(v || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -3523,7 +3526,7 @@ app.all(['/yemot', '/yemot/:e'], async (req, res) => {
       if (needPin(s)) return res.send(pinAsk(s, g + '.t-' + PIN_ASK));
       return res.send(tapAny(s, g, MENU_OPEN));
     }
-    console.log(id, 'req', s.mode || '-', 'in', s.mode === 'pin' ? '"***"' : JSON.stringify(q[s.p] === undefined ? null : q[s.p]));
+    console.log('call request', s.mode || '-');
     const out = await turnStep(s, q, id, T0);
     res.send(out);
     flushSave(s);
@@ -3554,7 +3557,7 @@ app.all('/history', async (req, res) => {
     if (!s.hm) console.log(id, 'history start, params:', Object.keys(q).join(','));
 
     if (s.hm === 'talk') {
-      console.log(id, 'req', s.mode || '-', 'in', s.mode === 'pin' ? '"***"' : JSON.stringify(q[s.p] === undefined ? null : q[s.p]));
+      console.log('call request', s.mode || '-');
     const out = await turnStep(s, q, id, T0);
       res.send(out);
       flushSave(s);
