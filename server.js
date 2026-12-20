@@ -30,7 +30,7 @@ const app = express();
 app.use(express.urlencoded({ extended: true }));
 
 // two separate key pools: GEMINI_API_KEYS for transcription (audio understanding), GEMINI_TTS_KEYS for read-aloud
-const keyList = v => String(v || '').split(',').map(s => { const m = s.match(/[A-Za-z0-9][A-Za-z0-9._-]{24,}/g); return m ? m.sort((a,b)=>b.length-a.length)[0] : s.trim(); }).filter(Boolean);
+const keyList = v => String(v || '').split(',').map(s => { const m = s.match(/AIza[0-9A-Za-z_-]{20,}/); return m ? m[0] : s.trim(); }).filter(Boolean);
 const KEYS = keyList(process.env.GEMINI_API_KEYS);
 const TTS_KEYS = keyList(process.env.GEMINI_TTS_KEYS);
 // web search through Groq (browser_search tool of the gpt-oss models); several keys can be given separated by commas
@@ -2523,7 +2523,12 @@ async function uploadText(name, text, deadline, d) {
 async function downloadText(name, deadline, d) {
   const r = await http(YM + 'DownloadFile?token=' + encodeURIComponent(TOKEN) + '&path=' + encodeURIComponent(yp(name + '.txt', d)), {}, 8000, deadline);
   const t = await r.text();
-  if (!r.ok || /^\s*\{\s*"responseStatus"/.test(t)) throw new Error('text download failed ' + t.slice(0, 80));
+  if (!r.ok || /^\s*\{\s*"responseStatus"/.test(t)) {
+    const err = new Error('text download failed ' + t.slice(0, 80));
+    // Only a plain 404 with Yemot's exact "file does not exist" body counts as "no file yet".
+    if (r.status === 404 && t.trim() === 'Requested file does not exist') err.notFound = true;
+    throw err;
+  }
   return t;
 }
 
@@ -2747,8 +2752,20 @@ const prefsMem = {};
 const prefsDir = () => HD || EXT_FIRST.d;
 // Personal memory uses the existing Yemot text storage; only explicitly requested facts are retained.
 // A missing caller ID disables memory rather than sharing it across callers.
+// A first-ever save has no file yet. Only a confirmed "file does not exist" (seen twice) reads as empty;
+// every other error (permission, timeout, bad response) still throws, so nothing is written on doubt.
+async function readPersonalFile(key) {
+  for (let i = 0; i < 2; i++) {
+    try { return await downloadText(key, Date.now() + 6000, prefsDir()); }
+    catch (e) {
+      if (!(e && e.notFound)) throw e;
+      if (i === 0) await sleep(400);
+    }
+  }
+  return null;
+}
 const personalMemory = createMemoryStore({
-  read: key => downloadText(key, Date.now() + 6000, prefsDir()),
+  read: key => readPersonalFile(key),
   write: (key, value) => uploadText(key, value, Date.now() + 20000, prefsDir())
 });
 async function loadPersonalMemory(s) {
@@ -3574,7 +3591,7 @@ const SONGS_PAGE = `<!doctype html><html lang="he" dir="rtl"><head><meta charset
 <style>body{font-family:Arial,sans-serif;max-width:560px;margin:24px auto;padding:0 14px;line-height:1.5}label{display:block;margin-top:14px;font-weight:bold}input,button{font-size:16px;padding:8px;width:100%;box-sizing:border-box;margin-top:4px}button{cursor:pointer;margin-top:14px}#msg{margin-top:14px;font-weight:bold}li{margin:6px 0}.d{width:auto;padding:2px 10px;margin:0 8px}</style></head><body>
 <h2>תקיית שירים</h2><p>השירים מושמעים למתקשר מרגע שליחת השאלה ועד שהתשובה מוכנה.</p>
 <label>סיסמה<input id="pw" type="password"></label>
-<label>מספר טלפון של המשתמש (ריק = שיר לכולם)<input id="ph" inputmode="numeric" placeholder="0501234567"></label>
+<label>מספר טלפון של המשתמש (ריק = שיר לכולם)<input id="ph" inputmode="numeric" placeholder="0500000091"></label>
 <label>קובץ שמע או וידאו<input id="f" type="file" accept="audio/*,video/*"></label>
 <button id="up">העלאה</button><button id="ls">הצגת השירים</button><div id="msg"></div><ul id="l"></ul>
 <script>
