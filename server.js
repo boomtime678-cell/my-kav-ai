@@ -30,7 +30,7 @@ const app = express();
 app.use(express.urlencoded({ extended: true }));
 
 // two separate key pools: GEMINI_API_KEYS for transcription (audio understanding), GEMINI_TTS_KEYS for read-aloud
-const keyList = v => String(v || '').split(',').map(s => { const m = s.match(/AIza[0-9A-Za-z_-]{20,}/); return m ? m[0] : s.trim(); }).filter(Boolean);
+const keyList = v => String(v || '').split(',').map(s => { const m = s.match(/[A-Za-z0-9][A-Za-z0-9._-]{24,}/g); return m ? m.sort((a,b)=>b.length-a.length)[0] : s.trim(); }).filter(Boolean);
 const KEYS = keyList(process.env.GEMINI_API_KEYS);
 const TTS_KEYS = keyList(process.env.GEMINI_TTS_KEYS);
 // web search through Groq (browser_search tool of the gpt-oss models); several keys can be given separated by commas
