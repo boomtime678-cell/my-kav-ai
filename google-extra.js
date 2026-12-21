@@ -184,7 +184,7 @@ module.exports = function createGoogleExtra(h) {
       body.attendees = r.emails.map(email => ({ email }));
       who = ', מוזמנים: ' + r.emails.join(' ');
     }
-    return askConfirm(s, 'ליצור אירוע ביומן: ' + title + ', ' + when + who + (body.attendees ? '. תישלח הזמנה במייל' : ''), '', async d => {
+    return askConfirm(s, 'ליצור אירוע ביומן: ' + title + ', ' + when + who + (body.attendees ? '. תישלח הזמנה במייל' : ''), 'תיאור ' + (body.description || 'ללא') + ' מיקום ' + (body.location || 'ללא') + ' סיום ' + JSON.stringify(body.end), async d => {
       await gJsonReq('calendar create', 'POST', CAL_API + 'calendars/primary/events?sendUpdates=' + (body.attendees ? 'all' : 'none'), body, d);
       return { done: true, created: true };
     });
@@ -225,15 +225,19 @@ module.exports = function createGoogleExtra(h) {
     const body = { title };
     if (a.notes) body.notes = String(a.notes).slice(0, 1500);
     if (a.due_date) { if (!validDate(String(a.due_date))) return { error: 'due_date must look like 2026-11-26' }; body.due = a.due_date + 'T00:00:00.000Z'; }
-    await gJsonReq('tasks add', 'POST', TASKS_API + 'lists/' + enc(l.id) + '/tasks', body, dl);
-    return { done: true, added: true };
+    return askConfirm(s, 'הוספת משימה', 'רשימה ' + (l.title || 'ראשית') + ' כותרת ' + title + ' תאריך ' + (body.due || 'ללא') + ' הערות ' + (body.notes || 'ללא'), async d => {
+      await gJsonReq('tasks add', 'POST', TASKS_API + 'lists/' + enc(l.id) + '/tasks', body, d);
+      return { done: true, added: true };
+    });
   });
   const tasksComplete = guarded('משימות', async (s, a, dl) => {
     const ms = needScope('סימון משימה', ['tasks']); if (ms) return ms;
     const t = (s.tasks || [])[Number(a.number) - 1];
     if (!t) return { error: 'no such task: list the tasks first' };
-    await gJsonReq('tasks complete', 'PATCH', TASKS_API + 'lists/' + enc(t.list) + '/tasks/' + enc(t.id), { status: 'completed' }, dl);
-    return { done: true, completed: true };
+    return askConfirm(s, 'לסמן משימה כהושלמה', t.title, async d => {
+      await gJsonReq('tasks complete', 'PATCH', TASKS_API + 'lists/' + enc(t.list) + '/tasks/' + enc(t.id), { status: 'completed' }, d);
+      return { done: true, completed: true };
+    });
   });
 
   // ---------------------------------------------------------------- Google Chat
@@ -283,7 +287,7 @@ module.exports = function createGoogleExtra(h) {
     const text = String(a.text || '').trim().slice(0, 3000);
     if (!text) return { error: 'the message is empty' };
     if ((s.chatSent || 0) >= CHAT_SEND_MAX) return { error: 'the limit of chat messages in one call was reached' };
-    return askConfirm(s, 'לשלוח בצ׳אט אל ' + sp.title.slice(0, 40) + ' את ההודעה: ' + text, '', async d => {
+    return askConfirm(s, 'לשלוח בצ׳אט אל ' + sp.title + ' את ההודעה: ' + text, '', async d => {
       await gJsonReq('chat send', 'POST', CHAT_API + sp.name + '/messages', { text }, d);
       s.chatSent = (s.chatSent || 0) + 1;
       return { done: true, sent: true };
@@ -302,7 +306,7 @@ module.exports = function createGoogleExtra(h) {
     const { f, err } = fileOf(s, a.number, 'document'); if (err) return err;
     const text = String(a.text || '').trim().slice(0, 8000);
     if (!text) return { error: 'the text is empty' };
-    return askConfirm(s, 'להוסיף בסוף המסמך ' + cleanLine(f.name).slice(0, 50) + ' את הטקסט: ' + text.slice(0, 200), '', async d => {
+    return askConfirm(s, 'להוסיף בסוף המסמך ' + cleanLine(f.name) + ' את הטקסט: ' + text, '', async d => {
       await gJsonReq('docs append', 'POST', DOCS_API + enc(f.id) + ':batchUpdate', { requests: [{ insertText: { text: '\n' + text, endOfSegmentLocation: { segmentId: '' } } }] }, d);
       return { done: true, appended: true };
     });
