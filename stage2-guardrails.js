@@ -68,4 +68,35 @@ function hideSecrets(value, secretValues = []) {
   return text.replace(/(?:AIza[0-9A-Za-z_-]{20,}|GOCSPX-[0-9A-Za-z_-]+|ya29\.[0-9A-Za-z._-]+|1\/\/[0-9A-Za-z_-]+|gsk_[0-9A-Za-z_-]+|Bearer\s+[0-9A-Za-z._~+\/-]+=*)/gi, '[redacted]')
     .replace(/([?&](?:token|access_token|refresh_token|key|client_secret|pass)=)[^&\s"'<>]+/gi, '$1[redacted]');
 }
-module.exports = { diagnosticAuthorized, createRunGate, createToolGuard, modelText, modelBlocked, safeFallback, canPersistHistory, hideSecrets };
+// A provider callback must carry the configured secret in the POST body only.
+function webhookAuthorized(req, env = process.env) {
+  const expected = env.YEMOT_WEBHOOK_SECRET;
+  return typeof expected === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(expected)
+    && req.method === 'POST'
+    && !Object.prototype.hasOwnProperty.call(req.query || {}, 'KavWebhookSecret')
+    && sameSecret(req.body?.KavWebhookSecret, expected);
+}
+function callbackId(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) return 'x';
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+function makeConfirmation(details, run, now = Date.now()) {
+  if (typeof details !== 'string' || !details.trim() || details.length > 900
+      || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(details)) return null;
+  return { details, run, at: now, nonce: crypto.randomBytes(12).toString('hex'), stage: 'preview' };
+}
+function confirmationInput(action, params, allowed, ttl, now = Date.now()) {
+  if (!action || !allowed || now - action.at > ttl || now < action.at) return 'cancel';
+  const key = (action.stage === 'preview' ? 'V' : 'C') + action.nonce;
+  if (!Object.prototype.hasOwnProperty.call(params, key)) return 'stale';
+  const input = params[key];
+  if (action.stage === 'preview') {
+    if (input !== 'None') return 'cancel';
+    action.stage = 'confirm';
+    return 'prompt';
+  }
+  if (action.stage !== 'confirm') return 'cancel';
+  action.stage = 'consumed';
+  return input === '1' ? 'execute' : 'cancel';
+}
+module.exports = { webhookAuthorized, callbackId, makeConfirmation, confirmationInput, diagnosticAuthorized, createRunGate, createToolGuard, modelText, modelBlocked, safeFallback, canPersistHistory, hideSecrets };
