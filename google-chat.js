@@ -237,11 +237,15 @@ module.exports = function (deps) {
       const j = await gJson('chat reactions', CHAT + m.name + '/reactions?pageSize=50&filter=' + encodeURIComponent('user.name = "users/me"'), deadline);
       const mine = (j.reactions || []).find(r => (r.emoji || {}).unicode === e);
       if (!mine) return { error: 'you have no such reaction on this message' };
-      await gJsonReq('chat reaction', 'DELETE', CHAT + mine.name, undefined, deadline);
-      return { removed: true };
+      return askConfirm(s, 'הסרת תגובה בצ׳אט', (m.spaceLabel || '') + ' הודעה ' + (m.text || m.name) + ' תגובה ' + e, async dl => {
+        await gJsonReq('chat reaction', 'DELETE', CHAT + mine.name, undefined, dl);
+        return { removed: true };
+      });
     }
-    await gJsonReq('chat react', 'POST', CHAT + m.name + '/reactions', { emoji: { unicode: e } }, deadline);
-    return { reacted: true, emoji: e };
+    return askConfirm(s, 'הוספת תגובה בצ׳אט', (m.spaceLabel || '') + ' הודעה ' + (m.text || m.name) + ' תגובה ' + e, async dl => {
+      await gJsonReq('chat react', 'POST', CHAT + m.name + '/reactions', { emoji: { unicode: e } }, dl);
+      return { reacted: true, emoji: e };
+    });
   }
 
   function playTool(s, args) {
@@ -277,11 +281,11 @@ module.exports = function (deps) {
       if (!sp) return { error: 'no such chat: call gchat_spaces first' };
       space = sp.name; where = sp.label;
     }
-    return askConfirm(s, 'send a message in Google Chat: ' + clip(where, 60), 'text: ' + clip(text, 300), async dl => {
+    return askConfirm(s, 'שליחת הודעה בגוגל צ׳אט אל ' + where, 'תוכן ' + text, async dl => {
       say(s, 'שולח הודעה בצאט');
       const body = { text };
       let url = CHAT + space + '/messages';
-      if (thread) { body.thread = { name: thread }; url += '?messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD'; }
+      if (thread) { body.thread = { name: thread }; url += '?messageReplyOption=REPLY_MESSAGE_OR_FAIL'; }
       await gJsonReq('chat send', 'POST', url, body, dl);
       return { sent: true };
     });
