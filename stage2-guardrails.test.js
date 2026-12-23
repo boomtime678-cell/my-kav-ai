@@ -6,6 +6,28 @@ const vm = require('node:vm');
 const G = require('./stage2-guardrails');
 const server = fs.readFileSync(require.resolve('./server.js'), 'utf8');
 const section = (a,b) => { const i=server.indexOf(a), j=server.indexOf(b,i+a.length); assert.ok(i>=0 && j>i); return server.slice(i,j); };
+test('explicit memory recall reports failures, retries fresh reads and marks context private', async()=>{
+  let calls=0;
+  const ctx={memoryCallerAllowed:()=>true, personalMemory:{list:async()=>{if(++calls===1)throw new Error('provider unavailable');return ['test fact'];}},
+    console:{error(){}},ansFor:(s,a)=>a,sp:x=>x};
+  vm.runInNewContext(section('async function loadPersonalMemory(s)','function routeMemoryCommand(s'),ctx);
+  const s={auth:true,ph:'test',personalMemoryLoaded:true,personalFacts:['stale'],save:{}};
+  assert.match(await ctx.memoryAnswer(s,'מה אתה זוכר עליי'),/לא הצלחתי/);
+  assert.equal(s.personalMemoryLoaded,false);assert.equal(s.privateContext,true);assert.equal(s.save,null);
+  assert.match(await ctx.memoryAnswer(s,'מה אתה זוכר עליי'),/test fact/);assert.equal(calls,2);
+});
+test('failed general memory load is not cached as empty',async()=>{
+  let calls=0;const ctx={memoryCallerAllowed:()=>true,personalMemory:{list:async()=>{if(++calls===1)throw Error('temporary');return ['fact'];}},console:{error(){}}};
+  vm.runInNewContext(section('async function loadPersonalMemory(s)','const MEMORY_COMMAND'),ctx);
+  const s={auth:true};assert.equal((await ctx.loadPersonalMemory(s)).length,0);assert.equal(s.personalMemoryLoaded,undefined);
+  assert.equal((await ctx.loadPersonalMemory(s))[0],'fact');assert.equal(s.personalMemoryLoaded,true);
+});
+test('memory clear is not reported successful if remote file retains data',async()=>{
+  const ctx={memoryCallerAllowed:()=>true,personalMemory:{forgetAll:async()=>true,list:async()=>['old']},console:{error(){}},ansFor:(s,a)=>a,sp:x=>x};
+  vm.runInNewContext(section('async function loadPersonalMemory(s)','function routeMemoryCommand(s'),ctx);
+  const s={auth:true};assert.match(await ctx.memoryAnswer(s,'מחק את כל הזיכרונות שלי'),/לא הצלחתי/);
+  assert.equal(s.personalMemoryLoaded,false);
+});
 test('diagnostics deny absent, empty, wrong, and legacy header when dedicated secret exists', () => {
   const get = h => k => h[k];
   const env = { DIAGNOSTICS_TOKEN: 'test-only-diagnostics', SONGS_PASS: 'test-only-music' };
