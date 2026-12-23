@@ -27,8 +27,29 @@ test('forget one and all', async () => {
   assert.deepEqual(await s.list('0500000091'), []);
 });
 test('malformed storage fails closed', () => {
-  assert.deepEqual(parseStore('{bad'), []);
-  assert.deepEqual(parseStore(JSON.stringify({foo:'bar'})), []);
+  for (const raw of ['{bad', '', JSON.stringify({foo:'bar'}), '["valid",42]', '[" valid "]', 'x'.repeat(8001)]) {
+    assert.throws(() => parseStore(raw), /invalid personal memory store/);
+  }
+  assert.deepEqual(parseStore(null), []);
+  assert.deepEqual(parseStore('\uFEFF["valid"]'), ['valid']);
+});
+test('corrupted existing file is never overwritten by remember or forget-one', async () => {
+  const writes = [];
+  const s = createMemoryStore({ read: async () => '{damaged', write: async (k,v) => writes.push(v) });
+  await assert.rejects(() => s.remember('0500000091', 'שלום'), /invalid personal memory store/);
+  await assert.rejects(() => s.forget('0500000091', 1), /invalid personal memory store/);
+  assert.deepEqual(writes, []);
+});
+test('full store never evicts an old fact or writes beyond UTF-8 capacity', async () => {
+  for (const facts of [Array.from({length:20},(_,i)=>'fact '+i), Array.from({length:16},(_,i)=>'א'.repeat(235)+i)]) {
+    const raw = JSON.stringify(facts), writes = [];
+    const s = createMemoryStore({ read: async () => raw, write: async (k,v) => writes.push(v) });
+    assert.deepEqual(await s.remember('0500000091','ב'.repeat(240)), {ok:false,reason:'full'});
+    assert.deepEqual(await s.list('0500000091'), facts);
+    assert.deepEqual(writes, []);
+    assert.equal((await s.remember('0500000091', facts[0])).ok, true);
+    assert.deepEqual(writes, []);
+  }
 });
 test('first save: missing file (null) creates one write', async () => {
   const writes = [];
