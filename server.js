@@ -31,8 +31,11 @@ app.use(express.urlencoded({ extended: true }));
 
 // two separate key pools: GEMINI_API_KEYS for transcription (audio understanding), GEMINI_TTS_KEYS for read-aloud
 const keyList = v => String(v || '').split(',').map(s => { const m = s.match(/AIza[0-9A-Za-z_-]{20,}/); return m ? m[0] : s.trim(); }).filter(Boolean);
-const KEYS = keyList(process.env.GEMINI_API_KEYS);
-const TTS_KEYS = keyList(process.env.GEMINI_TTS_KEYS);
+// Extract only Gemini key tokens, never human-readable labels or whitespace.
+// Supports the legacy AIza format and the newer AQ. format; leave Groq parsing unchanged.
+const geminiKeyList = v => [...new Set(String(v || '').match(/(?<![A-Za-z0-9_-])(?:AIza[A-Za-z0-9_-]{20,}|AQ\.[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+)*)(?![A-Za-z0-9_-])/g) || [])];
+const KEYS = geminiKeyList(process.env.GEMINI_API_KEYS);
+const TTS_KEYS = geminiKeyList(process.env.GEMINI_TTS_KEYS);
 // web search through Groq (browser_search tool of the gpt-oss models); several keys can be given separated by commas
 const GROQ_KEYS = keyList(process.env.GROQ_API_KEYS);
 const GROQ_BASE = process.env.GROQ_BASE || 'https://api.groq.com/openai/v1/chat/completions';
