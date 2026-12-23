@@ -1,6 +1,6 @@
 'use strict';
 
-// Opt-in personal facts, separate from call transcripts. NOT wired into the live call path.
+// Opt-in personal facts, separate from call transcripts.
 // The adapter must implement read(key) -> Promise<string|null> and write(key,text) -> Promise<void>.
 // Never store passwords, API tokens, payment details, or medical information here.
 const MAX_FACTS = 20;
@@ -18,12 +18,16 @@ function cleanFact(value) {
   return v;
 }
 function parseStore(raw) {
-  if (!raw || Buffer.byteLength(String(raw), 'utf8') > MAX_STORE_BYTES) return [];
-  try {
-    const v = JSON.parse(raw);
-    if (!Array.isArray(v)) return [];
-    return v.filter(x => typeof x === 'string').map(cleanFact).filter(Boolean).slice(0, MAX_FACTS);
-  } catch { return []; }
+  // Only the adapter's confirmed missing-file result means an empty store.
+  if (raw == null) return [];
+  if (typeof raw !== 'string' || Buffer.byteLength(raw, 'utf8') > MAX_STORE_BYTES)
+    throw new Error('invalid personal memory store');
+  let v;
+  try { v = JSON.parse(raw.replace(/^\uFEFF/, '')); }
+  catch { throw new Error('invalid personal memory store'); }
+  if (!Array.isArray(v) || v.length > MAX_FACTS || v.some(x => typeof x !== 'string' || cleanFact(x) !== x))
+    throw new Error('invalid personal memory store');
+  return v;
 }
 function createMemoryStore(adapter) {
   if (!adapter || typeof adapter.read !== 'function' || typeof adapter.write !== 'function') throw new TypeError('storage adapter required');
@@ -45,10 +49,13 @@ function createMemoryStore(adapter) {
     if (!key || !value) return { ok: false, reason: 'invalid' };
     return transact(key, async () => {
       const items = parseStore(await adapter.read(key));
-      if (!items.includes(value)) items.push(value);
-      const kept = items.slice(-MAX_FACTS);
-      await adapter.write(key, JSON.stringify(kept));
-      return { ok: true, count: kept.length };
+      if (items.includes(value)) return { ok: true, count: items.length };
+      if (items.length >= MAX_FACTS) return { ok: false, reason: 'full' };
+      items.push(value);
+      const encoded = JSON.stringify(items);
+      if (Buffer.byteLength(encoded, 'utf8') > MAX_STORE_BYTES) return { ok: false, reason: 'full' };
+      await adapter.write(key, encoded);
+      return { ok: true, count: items.length };
     });
   }
   async function forget(phone, index) {

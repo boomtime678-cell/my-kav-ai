@@ -1,0 +1,36 @@
+# MY KAV AI v2 – security review candidate (do not auto-deploy)
+
+Base: 7616a5c258aa3ce9a1ed5f1f649747bc8a8c27b8. Work is isolated in the draft review branch.
+
+## Phase 1
+- Diagnostics: /errors GET and /selftest POST require an authenticated header. Configure DIAGNOSTICS_TOKEN (recommended, high-entropy independent secret) and x-diagnostics-token. If unset, x-songs-pass is accepted only if SONGS_PASS is configured. No authentication through query parameters; no unauthenticated selftest. Global single-flight and 60s cooldown. Unique temporary test filenames; no email address in successful test report.
+- Song upload requires authorization before raw upload parsing, with 25 MB limit.
+- History extension /history requires configured authorized phone and existing PERSONAL_PIN; a skipped or failed PIN cannot reveal history. History and main-call sessions have distinct namespaces. Missing call IDs fail closed. Guests without a configured personal PIN cannot access the history extension. No existing files are deleted.
+- Private Google/memory context and its later turns are not written to ordinary history. The existing memory store and account connection are unchanged.
+- Tool dispatch is allowlisted and limited to eight unique calls per question; identical calls reuse the prior result including ambiguous failures. Final synthesis has no callable tools. Empty non-blocked responses fall back without claiming action success. Explicit provider safety blocks are not retried.
+- Gmail send consumes the pending draft before external dispatch. Technical spoken diagnostics require PIN; selected log lines omit personal queries/input and diagnostic raw errors are redacted.
+
+
+## Phase 2
+- Both /yemot (including /yemot/:e) and /history reject unauthenticated requests before reading the call ID or modifying a session. Require POST form body with KavWebhookSecret and a matching YEMOT_WEBHOOK_SECRET environment variable containing 32–128 base64url characters. No fallback or query-string secret. Missing/invalid configuration fails closed (403). Incoming call identifiers are validated and hashed in full; existing session names are not truncated.
+- Sensitive Google writes no longer trust model-generated confirmation flags. The server creates a one-use random challenge; the caller listens to a server-generated preview, waits for a separate approval prompt, presses 1 to allow, or 2/timeout/early key to cancel. The preview and confirmation have different parameters, neither is exposed to the model. It checks PIN/owner, expiry and current challenge. Pending action is consumed before sending. Google write transport rejects non-read methods outside the approval context. The model stops dispatching tools once a confirmation is queued.
+- Gmail send/draft/modify/trash, Drive create/rename/move/trash/share/save attachment, Calendar create/delete, Tasks add/complete, Google Chat sends/reactions, and Docs append are routed through server confirmation. Generated audio upload requires authenticated owner and approval; status is restricted to authenticated personal tools. Long or unsafe previews are refused rather than silently hiding details (max 900 chars, including action and details). For longer mail/doc content, use the Google app or shorten it. No automatic retry of an ambiguous write. The existing startup/authorized diagnostic Drive folder setup is separate from the model tool guard.
+- Google Chat replies fail rather than silently fall back to a new thread. Session hangup invalidates unexecuted approvals. Private confirmation context is not saved to ordinary history.
+
+## Verification
+Local: node --check server.js; node --check google-extra.js; node --check google-chat.js; npm test (33 passed). Tests use isolated/mocked model, callback, confirmation, and Google transport, plus existing memory tests. No live provider API writes or live call were made. No new paid service or change to old separate phone system.
+
+## Memory reliability follow-up (2026-12-23)
+- A historical memory download log showed a missing-file error before the current live deployment; this is not evidence of a current failure. Live save/recall remains to be verified.
+- Malformed, oversized, or partially invalid memory data is now an error, not an empty store. Ordinary save/forget-one cannot overwrite damaged data. At capacity, new facts are refused without evicting old ones. Existing valid file keys and storage location are unchanged.
+- Explicit recall reads fresh and reports a storage error rather than an empty memory; general load failures are not cached as successful. Explicit full deletion is verified before reporting success. Memory answers mark the call context private.
+- Five added automated regressions passed with the earlier 28 tests. No phone or live storage writes performed.
+
+## Coordinated rollout – REQUIRED before production
+1. Save the current Render deployment/branch and phone extension config for rollback. Do not modify unrelated extensions. Generate a random high-entropy secret privately (e.g. 32 random bytes encoded base64url). Do not commit the value, put it in a URL, or paste it in a public chat. In Render set YEMOT_WEBHOOK_SECRET. Configure a separate DIAGNOSTICS_TOKEN if not already set.
+2. In the Yemot API extension, verify the available supported parameter syntax and a free api_add_N slot. Candidate settings: api_url_post=yes and api_add_N=KavWebhookSecret=THE_PRIVATE_SECRET (N is the actual unused number, not the literal letter N). Apply to all callbacks for the affected API extension(s), including /history if used. Verify that the provider sends ApiCallId, ApiPhone, all read values (including None), and the secret in the form POST body, and whether hangup callbacks include it. Provider syntax and delivery have not been tested live. Do not deploy this code until configuration compatibility is confirmed. If not supported, revise the callback authentication design in staging.
+3. Use an isolated test extension and candidate deployment if available within existing free resources; otherwise arrange a coordinated short maintenance window and a rollback plan. Test invalid/missing secret (403), general call, PIN/guest, history, memory, read-only Google services, approval preview, wrong key, timeout, cancellation, duplicate callback, one harmless approved action and hangup. Check logs for no secret/PII values.
+4. Only with owner approval merge/deploy the candidate. Never release if provider callback syntax is unverified. On failure restore previous known-good revision and extension settings together (previous version did not enforce the new secret). 
+
+## Boundaries
+No claim of a full penetration test. Deduplication is per turn/session, not durable exactly-once across restarts; a successful external request followed by connection loss must be checked in Google before retrying. Shared secret authentication is not cryptographic signing by the provider, supports only HTTPS and remains dependent on secret confidentiality. Audit older exposed credentials separately; prior rotation status was not verified here. Text previews are spoken, not a byte-for-byte security display, and require real phone validation. No production merge, deploy, settings update, secret rotation or old-system change in this work.
