@@ -18,7 +18,13 @@ Base: 7616a5c258aa3ce9a1ed5f1f649747bc8a8c27b8. Work is isolated in the draft re
 - Google Chat replies fail rather than silently fall back to a new thread. Session hangup invalidates unexecuted approvals. Private confirmation context is not saved to ordinary history.
 
 ## Verification
-Local: node --check server.js; node --check google-extra.js; node --check google-chat.js; npm test (28 passed). Tests use isolated/mocked model, callback, confirmation, and Google transport, plus existing memory tests. No live provider API writes or live call were made. No new paid service or change to old separate phone system.
+Local: node --check server.js; node --check google-extra.js; node --check google-chat.js; npm test (33 passed). Tests use isolated/mocked model, callback, confirmation, and Google transport, plus existing memory tests. No live provider API writes or live call were made. No new paid service or change to old separate phone system.
+
+## Memory reliability follow-up (2026-12-23)
+- A historical memory download log showed a missing-file error before the current live deployment; this is not evidence of a current failure. Live save/recall remains to be verified.
+- Malformed, oversized, or partially invalid memory data is now an error, not an empty store. Ordinary save/forget-one cannot overwrite damaged data. At capacity, new facts are refused without evicting old ones. Existing valid file keys and storage location are unchanged.
+- Explicit recall reads fresh and reports a storage error rather than an empty memory; general load failures are not cached as successful. Explicit full deletion is verified before reporting success. Memory answers mark the call context private.
+- Five added automated regressions passed with the earlier 28 tests. No phone or live storage writes performed.
 
 ## Coordinated rollout – REQUIRED before production
 1. Save the current Render deployment/branch and phone extension config for rollback. Do not modify unrelated extensions. Generate a random high-entropy secret privately (e.g. 32 random bytes encoded base64url). Do not commit the value, put it in a URL, or paste it in a public chat. In Render set YEMOT_WEBHOOK_SECRET. Configure a separate DIAGNOSTICS_TOKEN if not already set.
