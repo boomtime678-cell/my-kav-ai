@@ -2850,9 +2850,8 @@ const personalMemory = createMemoryStore({
 async function loadPersonalMemory(s) {
   if (!s.auth || !memoryCallerAllowed(s)) return [];
   if (!s.personalMemoryLoaded) {
-    try { s.personalFacts = await personalMemory.list(s.ph); }
-    catch (e) { console.error('personal memory read failed:', String(e.message).slice(0, 100)); s.personalFacts = []; }
-    s.personalMemoryLoaded = true;
+    try { s.personalFacts = await personalMemory.list(s.ph); s.personalMemoryLoaded = true; }
+    catch { console.error('personal memory read failed'); return []; }
   }
   return s.personalFacts || [];
 }
@@ -2868,12 +2867,17 @@ async function processMemoryCommand(s, question) {
   if (!q) return '';
   if (!s.auth || !memoryCallerAllowed(s)) return isMemoryCommand(q) ? 'אין הרשאה לפעולת הזיכרון האישי.' : '';
   if (MEMORY_CLEAR.test(q)) {
-    await personalMemory.forgetAll(s.ph); s.personalFacts = []; s.personalMemoryLoaded = true;
+    s.personalMemoryLoaded = false; s.personalFacts = [];
+    if (!await personalMemory.forgetAll(s.ph)) throw new Error('memory clear failed');
+    if ((await personalMemory.list(s.ph)).length) throw new Error('memory clear not verified');
+    s.personalMemoryLoaded = true;
     return 'מחקתי את כל הזיכרונות האישיים ששמרתי עבורך.';
   }
   const m = MEMORY_COMMAND.exec(q);
   if (m) {
+    s.personalMemoryLoaded = false; s.personalFacts = [];
     const r = await personalMemory.remember(s.ph, m[1]);
+    if (r.reason === 'full') return 'הזיכרון הגיע למגבלת האחסון. לא מחקתי פרטים קודמים ולא שמרתי את הפרט החדש.';
     if (!r.ok) return 'לא הצלחתי לשמור את הפרט הזה בזיכרון.';
     // Read-after-write: never claim persistence if the remote Yemot store did not retain the fact.
     const confirmed = await personalMemory.list(s.ph);
@@ -2883,7 +2887,10 @@ async function processMemoryCommand(s, question) {
     return 'שמרתי את הפרט בזיכרון לשיחות הבאות.';
   }
   if (MEMORY_RECALL.test(q)) {
-    const facts = await loadPersonalMemory(s);
+    // Explicit recall must distinguish a fresh, confirmed empty store from a provider error.
+    s.personalMemoryLoaded = false; s.personalFacts = [];
+    const facts = await personalMemory.list(s.ph);
+    s.personalFacts = facts; s.personalMemoryLoaded = true;
     return facts.length ? 'אני זוכר: ' + facts.join('. ') : 'עדיין לא שמרתי פרטים אישיים עליך.';
   }
   return '';
@@ -2891,6 +2898,7 @@ async function processMemoryCommand(s, question) {
 // Explicit memory operations do not enter ordinary call history.
 async function memoryAnswer(s, question, justAuthenticated = false) {
   s.save = null;
+  s.privateContext = true;
   let reply;
   try { reply = await processMemoryCommand(s, question); }
   catch (e) { console.error('personal memory operation failed'); reply = 'לא הצלחתי לבצע את פעולת הזיכרון כרגע. נסה שוב מאוחר יותר.'; }
